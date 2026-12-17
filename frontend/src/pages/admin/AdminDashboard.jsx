@@ -1,104 +1,112 @@
 import { useEffect, useState } from "react";
-import API from "../../services/api";
-import DashboardLayout from "../../components/DashboardLayout";
+import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 
+import API from "../../services/api";
+import DashboardLayout from "../../components/DashboardLayout";
+
+import Card from "../../components/ui/Card";
+import PageHeader from "../../components/ui/PageHeader";
+import StatCard from "../../components/ui/StatCard";
+import Badge from "../../components/ui/Badge";
+import Button from "../../components/ui/Button";
+import { Input, Select } from "../../components/ui/Input";
+import Skeleton from "../../components/ui/Skeleton";
+import { useToast } from "../../components/ui/Toast";
+import { useTheme } from "../../context/ThemeContext";
+
 import {
-  FaUsers,
+  FaBriefcase,
+  FaFileExcel,
   FaUserGraduate,
-  FaUserTie,
+  FaUsers,
   FaUserShield,
-  FaTrash
+  FaUserTie,
 } from "react-icons/fa";
 
-import {
-  Chart as ChartJS,
-  ArcElement,
-  Tooltip,
-  Legend
-} from "chart.js";
-
+import { Chart as ChartJS, ArcElement, Tooltip, Legend } from "chart.js";
 import { Pie } from "react-chartjs-2";
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
-const AdminDashboard = () => {
+const roleTone = {
+  admin: "danger",
+  staff: "sky",
+  student: "success",
+};
 
-  const [users, setUsers] = useState([]);
-  const [allUsers, setAllUsers] = useState([]); // for analytics
+const emptyForm = {
+  name: "",
+  email: "",
+  password: "",
+  role: "student",
+  rollNo: "",
+  branch: "",
+};
+
+const AdminDashboard = () => {
+  const toast = useToast();
+  const { theme } = useTheme();
+
+  const [recentUsers, setRecentUsers] = useState([]);
+  const [allUsers, setAllUsers] = useState([]);
   const [total, setTotal] = useState(0);
 
-  const [filters, setFilters] = useState({
-    search: "",
-    role: "",
-    page: 1,
-    limit: 8
-  });
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
 
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    password: "",
-    role: "student",
-    rollNo: "",
-    branch: ""
-  });
+  const [form, setForm] = useState(emptyForm);
 
-  /* ================= FETCH USERS ================= */
+  /* ================= FETCH ================= */
 
-  const fetchUsers = async () => {
-
+  const fetchRecentUsers = async () => {
     try {
-
-      const res = await API.get("/admin/users", {
-        params: filters
-      });
-
-      setUsers(res.data.users);
+      const res = await API.get("/admin/users", { params: { limit: 5 } });
+      setRecentUsers(res.data.users);
       setTotal(res.data.total);
+    } catch (err) {
+      console.error(err);
+      toast("Could not load users", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-      // fetch all users for analytics
-      const allRes = await API.get("/admin/users", {
-        params: { limit: 1000 }
-      });
-
-      setAllUsers(allRes.data.users);
-
+  const fetchAllUsers = async () => {
+    try {
+      const res = await API.get("/admin/users", { params: { limit: 1000 } });
+      setAllUsers(res.data.users);
     } catch (err) {
       console.error(err);
     }
-
   };
 
   useEffect(() => {
-    fetchUsers();
-  }, [filters]);
+    fetchRecentUsers();
+    fetchAllUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* ================= HANDLERS ================= */
 
-  const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+  const handleChange = (event) => {
+    setForm({ ...form, [event.target.name]: event.target.value });
   };
-
-  const handleFilterChange = (e) => {
-    setFilters({
-      ...filters,
-      [e.target.name]: e.target.value,
-      page: 1
-    });
-  };
-
-  /* ================= CREATE USER ================= */
 
   const createUser = async () => {
+    if (!form.name || !form.email || !form.password) {
+      toast("Name, email and password are required", "error");
+      return;
+    }
 
     try {
+      setCreating(true);
 
       const payload = {
         name: form.name,
         email: form.email,
         password: form.password,
-        role: form.role
+        role: form.role,
       };
 
       if (form.role === "student") {
@@ -108,53 +116,25 @@ const AdminDashboard = () => {
 
       await API.post("/admin/create-user", payload);
 
-      alert("User created successfully");
+      toast("User created successfully");
+      setForm(emptyForm);
 
-      setForm({
-        name: "",
-        email: "",
-        password: "",
-        role: "student",
-        rollNo: "",
-        branch: ""
-      });
-
-      fetchUsers();
-
+      fetchRecentUsers();
+      fetchAllUsers();
     } catch (err) {
-
-      alert(err.response?.data?.message || "Error creating user");
-
+      toast(err.response?.data?.message || "Error creating user", "error");
+    } finally {
+      setCreating(false);
     }
-
   };
 
-  /* ================= DELETE USER ================= */
+  /* ================= DATA ================= */
 
-  const deleteUser = async (id) => {
+  const studentCount = allUsers.filter((u) => u.role === "student").length;
+  const staffCount = allUsers.filter((u) => u.role === "staff").length;
+  const adminCount = allUsers.filter((u) => u.role === "admin").length;
 
-    if (!window.confirm("Delete this user?")) return;
-
-    try {
-
-      await API.delete(`/admin/user/${id}`);
-      fetchUsers();
-
-    } catch {
-      alert("Delete failed");
-    }
-
-  };
-
-  const totalPages = Math.ceil(total / filters.limit);
-
-  /* ================= CORRECT COUNTS ================= */
-
-  const studentCount = allUsers.filter(u => u.role === "student").length;
-  const staffCount = allUsers.filter(u => u.role === "staff").length;
-  const adminCount = allUsers.filter(u => u.role === "admin").length;
-
-  /* ================= CHART ================= */
+  const isDark = theme === "dark";
 
   const chartData = {
     labels: ["Students", "Staff", "Admins"],
@@ -162,248 +142,218 @@ const AdminDashboard = () => {
       {
         label: "Users",
         data: [studentCount, staffCount, adminCount],
-        backgroundColor: [
-          "#3B82F6",
-          "#22C55E",
-          "#F59E0B"
-        ],
-        borderWidth: 0
-      }
-    ]
+        backgroundColor: ["#567C8D", "#22C55E", "#F59E0B"],
+        borderWidth: 0,
+        hoverOffset: 6,
+      },
+    ],
+  };
+
+  const chartOptions = {
+    maintainAspectRatio: false,
+    plugins: {
+      legend: {
+        position: "top",
+        labels: {
+          color: isDark ? "#cbd5e1" : "#475569",
+          usePointStyle: true,
+          padding: 18,
+        },
+      },
+    },
   };
 
   return (
-
     <DashboardLayout>
+      <div className="mx-auto max-w-7xl">
+        <PageHeader
+          title="Admin Control Panel"
+          subtitle="Overview of users, roles and platform access."
+        />
 
-      <div className="max-w-7xl mx-auto">
+        {/* STATS */}
 
-        <h1 className="text-3xl font-bold mb-8">
-          Admin Control Panel
-        </h1>
-
-        {/* ================= STATS ================= */}
-
-        <div className="grid md:grid-cols-4 gap-6 mb-10">
-
-          <StatCard icon={<FaUsers />} title="Total Users" value={total} color="bg-blue-500" />
-
-          <StatCard icon={<FaUserGraduate />} title="Students" value={studentCount} color="bg-green-500" />
-
-          <StatCard icon={<FaUserTie />} title="Staff" value={staffCount} color="bg-purple-500" />
-
-          <StatCard icon={<FaUserShield />} title="Admins" value={adminCount} color="bg-yellow-500" />
-
+        <div className="mb-10 grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+          <StatCard icon={<FaUsers />} label="Total Users" value={total} tone="navy" />
+          <StatCard icon={<FaUserGraduate />} label="Students" value={studentCount} tone="emerald" />
+          <StatCard icon={<FaUserTie />} label="Staff" value={staffCount} tone="violet" />
+          <StatCard icon={<FaUserShield />} label="Admins" value={adminCount} tone="amber" />
         </div>
 
-        {/* ================= ANALYTICS ================= */}
+        {/* QUICK LINKS */}
 
-        <div className="grid lg:grid-cols-2 gap-8 mb-10">
+        <div className="mb-10 grid gap-4 md:grid-cols-3">
+          <QuickLink
+            to="/admin/users"
+            icon={<FaUsers />}
+            title="Manage users"
+            desc="Search, filter and remove accounts"
+          />
+          <QuickLink
+            to="/admin/jobs"
+            icon={<FaBriefcase />}
+            title="Job postings"
+            desc="Publish new opportunities"
+          />
+          <QuickLink
+            to="/admin/upload-cgpa"
+            icon={<FaFileExcel />}
+            title="Upload CGPA"
+            desc="Bulk update from Excel"
+          />
+        </div>
 
-          <div className="bg-white p-6 rounded-xl shadow">
+        <div className="mb-10 grid gap-8 lg:grid-cols-2">
+          {/* CHART */}
 
-            <h2 className="font-semibold mb-4">
-              User Distribution
-            </h2>
+          <Card className="p-6">
+            <h2 className="mb-4 text-lg font-semibold">User Distribution</h2>
 
             <div className="h-72">
+              <Pie data={chartData} options={chartOptions} />
+            </div>
+          </Card>
 
-              <Pie
-                data={chartData}
-                options={{
-                  maintainAspectRatio: false,
-                  plugins: {
-                    legend: {
-                      position: "top"
-                    }
-                  }
-                }}
+          {/* CREATE USER */}
+
+          <Card className="p-6">
+            <h2 className="mb-5 text-lg font-semibold">Create User</h2>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input
+                name="name"
+                value={form.name}
+                onChange={handleChange}
+                placeholder="Full name"
               />
 
+              <Input
+                name="email"
+                type="email"
+                value={form.email}
+                onChange={handleChange}
+                placeholder="Email"
+              />
+
+              <Input
+                name="password"
+                type="password"
+                value={form.password}
+                onChange={handleChange}
+                placeholder="Password"
+              />
+
+              <Select name="role" value={form.role} onChange={handleChange}>
+                <option value="student">Student</option>
+                <option value="staff">Staff</option>
+                <option value="admin">Admin</option>
+              </Select>
+
+              {form.role === "student" && (
+                <>
+                  <Input
+                    name="rollNo"
+                    value={form.rollNo}
+                    onChange={handleChange}
+                    placeholder="Roll No"
+                  />
+
+                  <Input
+                    name="branch"
+                    value={form.branch}
+                    onChange={handleChange}
+                    placeholder="Branch"
+                  />
+                </>
+              )}
             </div>
 
-          </div>
-
-        </div>
-
-
-        {/* ================= CREATE USER ================= */}
-
-        <div className="bg-white p-6 rounded-xl shadow mb-10">
-
-          <h2 className="text-xl font-bold mb-4">
-            Create User
-          </h2>
-
-          <div className="grid md:grid-cols-2 gap-4">
-
-            <input name="name" value={form.name} onChange={handleChange} placeholder="Name" className="border p-2 rounded" />
-
-            <input name="email" value={form.email} onChange={handleChange} placeholder="Email" className="border p-2 rounded" />
-
-            <input name="password" type="password" value={form.password} onChange={handleChange} placeholder="Password" className="border p-2 rounded" />
-
-            <select name="role" value={form.role} onChange={handleChange} className="border p-2 rounded">
-
-              <option value="student">Student</option>
-              <option value="staff">Staff</option>
-              <option value="admin">Admin</option>
-
-            </select>
-
-            {form.role === "student" && (
-
-              <>
-                <input name="rollNo" value={form.rollNo} onChange={handleChange} placeholder="Roll No" className="border p-2 rounded" />
-                <input name="branch" value={form.branch} onChange={handleChange} placeholder="Branch" className="border p-2 rounded" />
-              </>
-
-            )}
-
-          </div>
-
-          <button
-            onClick={createUser}
-            className="mt-4 bg-slate-900 text-white px-6 py-2 rounded hover:bg-slate-700"
-          >
-            Create User
-          </button>
-
-        </div>
-
-
-        {/* ================= FILTERS ================= */}
-
-        <div className="bg-white p-6 rounded-xl shadow mb-10">
-
-          <h2 className="font-semibold mb-4">
-            Filters
-          </h2>
-
-          <div className="grid md:grid-cols-2 gap-4">
-
-            <input
-              name="search"
-              placeholder="Search user..."
-              value={filters.search}
-              onChange={handleFilterChange}
-              className="border p-2 rounded"
-            />
-
-            <select
-              name="role"
-              value={filters.role}
-              onChange={handleFilterChange}
-              className="border p-2 rounded"
+            <Button
+              onClick={createUser}
+              loading={creating}
+              className="mt-5 w-full sm:w-auto"
             >
+              Create User
+            </Button>
+          </Card>
+        </div>
 
-              <option value="">All Roles</option>
-              <option value="student">Student</option>
-              <option value="staff">Staff</option>
-              <option value="admin">Admin</option>
+        {/* RECENT USERS */}
 
-            </select>
+        <Card className="overflow-hidden">
+          <div className="flex items-center justify-between border-b border-sky/60 px-6 py-4 dark:border-slate-800">
+            <h2 className="font-semibold">Recent Users</h2>
 
+            <Link
+              to="/admin/users"
+              className="text-sm font-semibold text-teal transition hover:underline dark:text-sky"
+            >
+              Manage all →
+            </Link>
           </div>
 
-        </div>
+          {loading ? (
+            <div className="space-y-4 p-6">
+              {[0, 1, 2].map((key) => (
+                <div key={key} className="flex items-center gap-4">
+                  <Skeleton className="h-10 w-10 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-3 w-40" />
+                    <Skeleton className="h-3 w-56" />
+                  </div>
+                  <Skeleton className="h-6 w-16 rounded-full" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            recentUsers.map((user) => (
+              <motion.div
+                key={user._id}
+                whileHover={{ backgroundColor: isDark ? "#0f172a" : "#f8fafc" }}
+                className="flex items-center justify-between gap-4 border-b border-sky/40 px-6 py-4 last:border-0 dark:border-slate-800/60"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky/50 text-sm font-bold text-navy dark:bg-slate-800 dark:text-sky">
+                    {(user.name || "?").charAt(0).toUpperCase()}
+                  </span>
 
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{user.name}</p>
+                    <p className="truncate text-sm text-slate-500 dark:text-slate-400">
+                      {user.email}
+                    </p>
+                  </div>
+                </div>
 
-        {/* ================= USER TABLE ================= */}
-
-        <div className="bg-white rounded-xl shadow overflow-hidden">
-
-          {users.map(u => (
-
-            <motion.div
-              key={u._id}
-              whileHover={{ backgroundColor: "#f8fafc" }}
-              className="p-4 border-b flex justify-between items-center"
-            >
-
-              <div>
-                <p className="font-semibold">{u.name}</p>
-                <p className="text-sm text-slate-500">{u.email}</p>
-              </div>
-
-              <div className="flex items-center gap-4">
-
-                <span className={`px-3 py-1 rounded text-sm
-                  ${u.role === "admin" && "bg-red-100 text-red-600"}
-                  ${u.role === "staff" && "bg-blue-100 text-blue-600"}
-                  ${u.role === "student" && "bg-green-100 text-green-600"}
-                `}>
-                  {u.role}
-                </span>
-
-                <button
-                  onClick={() => deleteUser(u._id)}
-                  className="text-red-500 hover:text-red-700"
-                >
-                  <FaTrash />
-                </button>
-
-              </div>
-
-            </motion.div>
-
-          ))}
-
-        </div>
-
-
-        {/* ================= PAGINATION ================= */}
-
-        <div className="flex justify-center gap-4 mt-6">
-
-          <button
-            disabled={filters.page === 1}
-            onClick={() => setFilters({ ...filters, page: filters.page - 1 })}
-            className="px-4 py-2 bg-slate-200 rounded"
-          >
-            Prev
-          </button>
-
-          <span>
-            Page {filters.page} / {totalPages}
-          </span>
-
-          <button
-            disabled={filters.page === totalPages}
-            onClick={() => setFilters({ ...filters, page: filters.page + 1 })}
-            className="px-4 py-2 bg-slate-200 rounded"
-          >
-            Next
-          </button>
-
-        </div>
-
+                <Badge tone={roleTone[user.role] || "neutral"}>
+                  {user.role}
+                </Badge>
+              </motion.div>
+            ))
+          )}
+        </Card>
       </div>
-
     </DashboardLayout>
-
   );
-
 };
 
-const StatCard = ({ icon, title, value, color }) => (
+/* QUICK LINK */
 
-  <motion.div
-    whileHover={{ y: -4 }}
-    className="bg-white p-6 rounded-xl shadow flex items-center gap-4"
-  >
+const QuickLink = ({ to, icon, title, desc }) => (
+  <Link to={to}>
+    <Card hover className="flex h-full items-center gap-4 p-5">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky/40 text-lg text-navy dark:bg-slate-800 dark:text-sky">
+        {icon}
+      </span>
 
-    <div className={`${color} text-white p-3 rounded-lg`}>
-      {icon}
-    </div>
-
-    <div>
-      <p className="text-sm text-slate-500">{title}</p>
-      <p className="text-xl font-bold">{value}</p>
-    </div>
-
-  </motion.div>
-
+      <div className="min-w-0">
+        <p className="font-semibold">{title}</p>
+        <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+          {desc}
+        </p>
+      </div>
+    </Card>
+  </Link>
 );
 
 export default AdminDashboard;

@@ -15,7 +15,7 @@ const sendJobMatchEmail = async (studentEmail, matches) => {
     console.log("📧 Attempting to send email to:", studentEmail);
 
     let jobsList = matches.map(
-        (m, i) => `${i + 1}. Job ID: ${m.jobId} | Score: ${m.finalScore}`
+        (m, i) => `${i + 1}. Job ID: ${m.title} | Score: ${m.finalScore}`
     ).join("\n");
 
     const mailOptions = {

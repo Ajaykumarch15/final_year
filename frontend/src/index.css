@@ -1,9 +1,73 @@
 @import "tailwindcss";
 
-body {
-    font-family: system-ui, sans-serif;
+/* Class-based dark mode (toggled on <html>) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-navy: #2f4156;
+  --color-teal: #567c8d;
+  --color-sky: #c8d9e6;
+  --color-beige: #f5efeb;
+  --color-softwhite: #ffffff;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --shadow-soft: 0 20px 50px -20px rgb(47 65 86 / 0.25);
+  --shadow-card: 0 1px 3px rgb(47 65 86 / 0.08), 0 10px 30px -18px rgb(47 65 86 / 0.18);
 }
 
-body {
-    font-family: 'Inter', sans-serif;
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: var(--font-sans);
+    background-color: var(--color-beige);
+    color: var(--color-navy);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  .dark body {
+    background-color: #0b1120;
+    color: #e2e8f0;
+  }
+
+  ::selection {
+    background-color: var(--color-teal);
+    color: #fff;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-sky) transparent;
+  }
+
+  .dark * {
+    scrollbar-color: #334155 transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer utilities {
+  .glass {
+    @apply bg-white/70 backdrop-blur-xl dark:bg-slate-900/70;
+  }
+
+  .text-gradient {
+    @apply bg-gradient-to-r from-teal via-navy to-teal bg-clip-text text-transparent dark:from-sky dark:via-teal dark:to-sky;
+  }
 }

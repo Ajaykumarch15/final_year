@@ -9,9 +9,34 @@ const scrapeJobs = require("../scrapers/jobScraper");
 const { sendJobMatchEmail } = require("../services/emailService");
 const { extractUsername, fetchLeetCodeProfile } =
   require("../services/leetcodeService");
+
+const TRANSIENT_ERROR_CODES = ["ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "ECONNREFUSED"];
+
+const isTransientDbError = (err) =>
+  err?.name === "MongoNetworkError" ||
+  err?.name === "MongoServerSelectionError" ||
+  TRANSIENT_ERROR_CODES.includes(err?.code);
+
+// Retry MongoDB operations that fail because of a dropped/transient connection.
+async function withRetry(fn, retries = 3, delayMs = 2000) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isTransientDbError(err) || attempt >= retries) throw err;
+
+      console.warn(
+        `⚠️ Transient DB error (${err.code || err.name}), retry ${attempt}/${retries}...`
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+    }
+  }
+}
+
 async function syncLeetCodeProfiles(students) {
 
   const tasks = students.map(async (student) => {
+    try {
 
     const url = student.codingProfiles?.leetcode?.url;
 
@@ -53,6 +78,9 @@ async function syncLeetCodeProfiles(students) {
 
     );
 
+    } catch (err) {
+      console.error(`⚠️ LeetCode sync failed for ${student._id}: ${err.message}`);
+    }
   });
 
   await Promise.all(tasks);
@@ -64,23 +92,52 @@ async function runPlacementPipeline() {
 
   try {
 
+    const pipelineStart = Date.now();
+
     console.log("🚀 Placement pipeline started:", new Date());
 
-    // STEP 1 — Scrape jobs
-    await scrapeJobs();
-    console.log("✅ Job scraping completed");
+    // ================================
+    // STEP 1 — Job Scraping
+    // ================================
+    const scrapeStart = Date.now();
 
-    // STEP 2 — Fetch students
+    await scrapeJobs();
+
+    const scrapeTime = Date.now() - scrapeStart;
+    console.log(`✅ Job scraping completed in ${(scrapeTime / 1000).toFixed(2)} sec`);
+
+    // ================================
+    // STEP 2 — Fetch Data
+    // ================================
+    const fetchStart = Date.now();
+
     const students = await StudentProfile.find().populate("user", "email name");
     const jobs = await Job.find({ isActive: true });
 
-    // STEP 3 — Sync LeetCode
+    const fetchTime = Date.now() - fetchStart;
+    console.log(`📦 Data fetched in ${(fetchTime / 1000).toFixed(2)} sec`);
+
+    // ================================
+    // STEP 3 — LeetCode Sync
+    // ================================
+    const lcStart = Date.now();
+
     await syncLeetCodeProfiles(students);
+
+    const lcTime = Date.now() - lcStart;
+    console.log(`📊 LeetCode sync completed in ${(lcTime / 1000).toFixed(2)} sec`);
 
     console.log(`📊 Students: ${students.length}, Jobs: ${jobs.length}`);
 
-    // STEP 3 — Run AI matching
+    // ================================
+    // STEP 4 — AI Matching
+    // ================================
+    const matchStart = Date.now();
+
     for (const student of students) {
+      try {
+
+      const studentStart = Date.now();
 
       const payload = {
         student: {
@@ -103,40 +160,54 @@ async function runPlacementPipeline() {
 
       const matches = aiResponse.data.matches;
 
-      // Remove previous matches
-      await Match.deleteMany({ student: student._id });
+      await withRetry(() => Match.deleteMany({ student: student._id }));
 
-      // Save new matches
       for (let i = 0; i < matches.length; i++) {
 
         const m = matches[i];
-
         if (!m.jobId) continue;
 
-        await Match.create({
-          student: student._id,
-          job: m.jobId,
-          skillScore: m.skillScore,
-          cgpaScore: m.cgpaScore,
-          branchScore: m.branchScore,
-          finalScore: m.finalScore,
-          rank: m.rank || i + 1
-        });
-
+        await withRetry(() =>
+          Match.create({
+            student: student._id,
+            job: m.jobId,
+            skillScore: m.skillScore,
+            cgpaScore: m.cgpaScore,
+            branchScore: m.branchScore,
+            finalScore: m.finalScore,
+            rank: m.rank || i + 1
+          })
+        );
       }
 
-      console.log(`🎯 Matches updated for student ${student._id}`);
-      await sendJobMatchEmail(student.user.email, matches);
+      const studentTime = Date.now() - studentStart;
+
+      console.log(
+        `🎯 Matches updated for student ${student._id} in ${(studentTime / 1000).toFixed(2)} sec`
+      );
+
+      /* await sendJobMatchEmail(student.user.email, matches); */
+
+      } catch (err) {
+        console.error(`❌ Matching failed for student ${student._id}: ${err.message}`);
+      }
     }
+
+    const matchTime = Date.now() - matchStart;
+    console.log(`🧠 AI Matching completed in ${(matchTime / 1000).toFixed(2)} sec`);
+
+    // ================================
+    // TOTAL TIME
+    // ================================
+    const totalTime = Date.now() - pipelineStart;
+
+    console.log(`⏱ Total Pipeline Time: ${(totalTime / 1000).toFixed(2)} sec`);
 
     console.log("✅ Placement pipeline finished");
 
   } catch (error) {
-
     console.error("❌ Pipeline Error:", error);
-
   }
-
 }
 
 // Run every day at 12 PM
