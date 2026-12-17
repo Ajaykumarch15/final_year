@@ -1,394 +1,366 @@
 import { useEffect, useState } from "react";
-import API from "../../services/api";
-import DashboardLayout from "../../components/DashboardLayout";
+import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 
+import API from "../../services/api";
+import DashboardLayout from "../../components/DashboardLayout";
+
+import Card from "../../components/ui/Card";
+import PageHeader from "../../components/ui/PageHeader";
+import StatCard from "../../components/ui/StatCard";
+import Badge from "../../components/ui/Badge";
+import Button from "../../components/ui/Button";
+import { Input, Select } from "../../components/ui/Input";
+import EmptyState from "../../components/ui/EmptyState";
+import Skeleton, { SkeletonCard } from "../../components/ui/Skeleton";
+import { normalizeOverview } from "../../utils/helpers";
+
+import { useTheme } from "../../context/ThemeContext";
+
 import {
-  BarChart,
   Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell
 } from "recharts";
 
 import {
-  FaUsers,
-  FaChartLine,
   FaBriefcase,
-  FaStar
+  FaChartLine,
+  FaDownload,
+  FaFilter,
+  FaRedo,
+  FaStar,
+  FaUsers,
 } from "react-icons/fa";
 
-const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626"];
+const BRANCH_COLORS = ["#567C8D", "#22C55E", "#F59E0B", "#EF4444"];
 
-const container = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.15 } }
+const initialFilters = {
+  branch: "",
+  minCgpa: "",
+  minScore: "",
+  skill: "",
+  search: "",
+  minEasy: "",
+  minMedium: "",
+  minHard: "",
+  maxRank: "",
 };
 
-const item = {
-  hidden: { opacity: 0, y: 20 },
-  show: { opacity: 1, y: 0 }
+const INITIAL_CACHE_KEY = "staffDashboard:initial";
+
+const overviewCacheKey = (activeFilters) =>
+  `staffDashboard:overview:${JSON.stringify(
+    Object.entries(activeFilters).sort(([a], [b]) => a.localeCompare(b))
+  )}`;
+
+const readCache = (key) => {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeCache = (key, value) => {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore quota or serialization errors, the data is still in state.
+  }
 };
 
 const StaffDashboard = () => {
+  const { theme } = useTheme();
+  const navigate = useNavigate();
 
   const [analytics, setAnalytics] = useState(null);
   const [overview, setOverview] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [filtering, setFiltering] = useState(false);
+  const [filters, setFilters] = useState(initialFilters);
 
-  const [filters, setFilters] = useState({
-    branch: "",
-    minCgpa: "",
-    minScore: "",
-    skill: "",
-    search: "",
-    minEasy: "",
-    minMedium: "",
-    minHard: "",
-    maxRank: ""
-  });
+  const isDark = theme === "dark";
+  const chartText = isDark ? "#cbd5e1" : "#475569";
+  const chartGrid = isDark
+    ? "rgba(148, 163, 184, 0.12)"
+    : "rgba(100, 116, 139, 0.12)";
 
-  /* LOAD DASHBOARD DATA */
+  const scoreBucketData = (analytics?.scoreBuckets || []).map((bucket) => ({
+    name:
+      bucket._id === "Other"
+        ? "Other"
+        : bucket._id >= 90
+        ? "90–100"
+        : bucket._id >= 80
+        ? "80–90"
+        : bucket._id >= 70
+        ? "70–80"
+        : bucket._id >= 60
+        ? "60–70"
+        : "Below 60",
+    value: bucket.count,
+  }));
 
   useEffect(() => {
-
     const loadData = async () => {
+      const cached = readCache(INITIAL_CACHE_KEY);
 
-      try {
-
-        const analyticsRes = await API.get("/match/analytics");
-        const overviewRes = await API.get("/match/overview");
-
-        setAnalytics(analyticsRes.data);
-        setOverview(Array.isArray(overviewRes.data) ? overviewRes.data : []);
-
-      } catch (err) {
-
-        console.error("Dashboard error:", err);
-
-      } finally {
-
+      if (cached?.analytics && cached?.overview) {
+        setAnalytics(cached.analytics);
+        setOverview(normalizeOverview(cached.overview));
         setLoading(false);
-
+        return;
       }
 
+      try {
+        const [analyticsRes, overviewRes] = await Promise.all([
+          API.get("/match/analytics"),
+          API.get("/match/overview"),
+        ]);
+
+        setAnalytics(analyticsRes.data);
+        setOverview(normalizeOverview(overviewRes.data));
+
+        writeCache(INITIAL_CACHE_KEY, {
+          analytics: analyticsRes.data,
+          overview: overviewRes.data,
+        });
+        writeCache(overviewCacheKey(initialFilters), overviewRes.data);
+      } catch (err) {
+        console.error("Dashboard error:", err);
+      } finally {
+        setLoading(false);
+      }
     };
 
     loadData();
-
   }, []);
 
+  const fetchOverview = async (activeFilters = filters) => {
+    const cacheKey = overviewCacheKey(activeFilters);
+    const cached = readCache(cacheKey);
 
-  const fetchOverview = async () => {
+    if (cached) {
+      setOverview(normalizeOverview(cached));
+      return;
+    }
 
     try {
+      setFiltering(true);
 
       const res = await API.get("/match/overview", {
-        params: filters
+        params: activeFilters,
       });
 
-      setOverview(res.data.data || []);
-
+      setOverview(normalizeOverview(res.data));
+      writeCache(cacheKey, res.data);
     } catch (err) {
-
       console.error("Filter error:", err);
-
+    } finally {
+      setFiltering(false);
     }
-
   };
 
-
-  const exportData = async (format) => {
-
-    try {
-
-      const res = await API.get("/match/export", {
-        params: { ...filters, format },
-        responseType: "blob"
-      });
-
-      const blob = new Blob([res.data]);
-
-      const url = window.URL.createObjectURL(blob);
-
-      const link = document.createElement("a");
-
-      link.href = url;
-
-      link.setAttribute(
-        "download",
-        format === "pdf"
-          ? "students_report.pdf"
-          : "students_report.csv"
-      );
-
-      document.body.appendChild(link);
-
-      link.click();
-
-    } catch (err) {
-
-      console.error("Export failed:", err);
-
-    }
-
+  const resetFilters = () => {
+    setFilters(initialFilters);
+    fetchOverview(initialFilters);
   };
-
 
   const downloadPDF = async () => {
-
     try {
-
       const response = await API.get("/match/export-pdf", {
         params: filters,
-        responseType: "blob"
+        responseType: "blob",
       });
 
-      const url = window.URL.createObjectURL(
-        new Blob([response.data])
-      );
+      const url = window.URL.createObjectURL(new Blob([response.data]));
 
       const link = document.createElement("a");
-
       link.href = url;
-
       link.setAttribute("download", "NextHire_Report.pdf");
 
       document.body.appendChild(link);
-
       link.click();
-
+      link.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) {
-
       console.error("PDF error:", err);
-
     }
-
   };
 
-
   if (loading) {
-
     return (
       <DashboardLayout>
-        <div className="text-center mt-10 text-slate-600">
-          Loading Staff Dashboard...
+        <div className="mx-auto max-w-7xl">
+          <Skeleton className="mb-8 h-8 w-72" />
+
+          <div className="mb-10 grid gap-6 md:grid-cols-4">
+            {[0, 1, 2, 3].map((key) => (
+              <SkeletonCard key={key} />
+            ))}
+          </div>
+
+          <Skeleton className="mb-10 h-96" />
+          <Skeleton className="h-72" />
         </div>
       </DashboardLayout>
     );
-
   }
 
-
   return (
-
     <DashboardLayout>
+      <div className="mx-auto max-w-7xl">
+        <PageHeader
+          title="Placement Analytics Dashboard"
+          subtitle="Filter students, review matches and export reports."
+          actions={
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => navigate("/staff/leaderboard")}
+              >
+                Leaderboard
+              </Button>
 
-      <div className="max-w-7xl mx-auto">
+              <Button
+                variant="secondary"
+                onClick={() => navigate("/staff/reports")}
+              >
+                Reports
+              </Button>
 
-        <h1 className="text-3xl font-bold mb-8">
-          Placement Analytics Dashboard
-        </h1>
-
+              <Button onClick={downloadPDF}>
+                <FaDownload />
+                Download Report
+              </Button>
+            </>
+          }
+        />
 
         {/* SUMMARY CARDS */}
 
         {analytics && (
-
           <motion.div
-            variants={container}
-            initial="hidden"
-            animate="show"
-            className="grid md:grid-cols-4 gap-6 mb-10"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-10 grid gap-6 md:grid-cols-2 xl:grid-cols-4"
           >
-
-            <StatCard
-              icon={<FaUsers />}
-              title="Students"
-              value={analytics.totalStudents}
-              color="bg-blue-500"
-            />
-
-            <StatCard
-              icon={<FaBriefcase />}
-              title="Matches"
-              value={analytics.totalMatches}
-              color="bg-purple-500"
-            />
-
-            <StatCard
-              icon={<FaChartLine />}
-              title="Avg Score"
-              value={`${analytics.avgScore.toFixed(1)}%`}
-              color="bg-green-500"
-            />
-
-            <StatCard
-              icon={<FaStar />}
-              title="High Performers"
-              value={analytics.highPerformers}
-              color="bg-yellow-500"
-            />
-
+            <StatCard icon={<FaUsers />} label="Students" value={analytics.totalStudents} tone="navy" />
+            <StatCard icon={<FaBriefcase />} label="Matches" value={analytics.totalMatches} tone="violet" />
+            <StatCard icon={<FaChartLine />} label="Avg Score" value={`${(analytics.avgScore || 0).toFixed(1)}%`} tone="emerald" />
+            <StatCard icon={<FaStar />} label="High Performers" value={analytics.highPerformers} tone="amber" />
           </motion.div>
-
         )}
-
-
 
         {/* ANALYTICS CHARTS */}
 
         {analytics && (
+          <div className="mb-10 grid gap-8 lg:grid-cols-2">
+            {analytics.branchDistribution?.length > 0 && (
+              <Card className="p-6">
+                <h2 className="mb-6 text-lg font-semibold">
+                  Students by Branch
+                </h2>
 
-          <motion.div
-            variants={container}
-            initial="hidden"
-            animate="show"
-            className="grid md:grid-cols-2 gap-8 mb-10"
-          >
+                <ResponsiveContainer width="100%" height={280}>
+                  <BarChart data={analytics.branchDistribution}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} vertical={false} />
+                    <XAxis dataKey="_id" stroke={chartText} tickLine={false} axisLine={false} />
+                    <YAxis stroke={chartText} tickLine={false} axisLine={false} allowDecimals={false} />
+                    <Tooltip
+                      cursor={{ fill: isDark ? "rgba(148,163,184,0.08)" : "#f1f5f9" }}
+                      contentStyle={{
+                        borderRadius: 12,
+                        border: "none",
+                        background: isDark ? "#0f172a" : "#fff",
+                        color: isDark ? "#e2e8f0" : "#2f4156",
+                        boxShadow: "0 10px 30px -12px rgba(47,65,86,0.35)",
+                      }}
+                    />
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={64}>
+                      {analytics.branchDistribution.map((entry, index) => (
+                        <Cell
+                          key={index}
+                          fill={BRANCH_COLORS[index % BRANCH_COLORS.length]}
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </Card>
+            )}
 
-            {/* STUDENTS BY BRANCH */}
+            {scoreBucketData.length > 0 && (
+              <Card className="p-6">
+                <h2 className="mb-6 text-lg font-semibold">
+                  Match Score Distribution
+                </h2>
 
-            <motion.div
-              variants={item}
-              whileHover={{ y: -5 }}
-              className="bg-white p-6 rounded-xl shadow-md"
-            >
-
-              <h2 className="font-semibold text-lg mb-6">
-                Students by Branch
-              </h2>
-
-              <ResponsiveContainer width="100%" height={260}>
-
-                <BarChart data={analytics.branchDistribution}>
-
-                  <XAxis dataKey="_id" stroke="#64748b" />
-
-                  <YAxis stroke="#64748b" />
-
-                  <Tooltip
-                    cursor={{ fill: "#f1f5f9" }}
-                    contentStyle={{
-                      borderRadius: "10px",
-                      border: "none",
-                      boxShadow: "0px 4px 15px rgba(0,0,0,0.1)"
-                    }}
-                  />
-
-                  <Bar
-                    dataKey="count"
-                    radius={[6, 6, 0, 0]}
-                  >
-
-                    {analytics.branchDistribution.map((entry, index) => (
-
-                      <Cell
-                        key={index}
-                        fill={
-                          ["#3B82F6", "#22C55E", "#F59E0B", "#EF4444"][
-                          index % 4
-                          ]
-                        }
-                      />
-
-                    ))}
-
-                  </Bar>
-
-                </BarChart>
-
-              </ResponsiveContainer>
-
-            </motion.div>
-
-
-
-            {/* SCORE DISTRIBUTION */}
-            {/*
-            <motion.div
-              variants={item}
-              whileHover={{ y: -5 }}
-              className="bg-white p-6 rounded-xl shadow-md"
-            >
-
-              <h2 className="font-semibold text-lg mb-6">
-                Score Distribution
-              </h2>
-
-              <ResponsiveContainer width="100%" height={260}>
-
-                <PieChart>
-
-                  <Pie
-                    data={analytics.scoreBuckets}
-                    dataKey="count"
-                    nameKey="_id"
-                    innerRadius={60}
-                    outerRadius={90}
-                    paddingAngle={4}
-                    label
-                  >
-
-                    {analytics.scoreBuckets.map((entry, index) => (
-
-                      <Cell
-                        key={index}
-                        fill={COLORS[index % COLORS.length]}
-                      />
-
-                    ))}
-
-                  </Pie>
-
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: "10px",
-                      border: "none",
-                      boxShadow: "0px 4px 15px rgba(0,0,0,0.1)"
-                    }}
-                  />
-
-                </PieChart>
-
-              </ResponsiveContainer>
-
-            </motion.div>*/}
-
-          </motion.div>
-
+                <ResponsiveContainer width="100%" height={280}>
+                  <PieChart>
+                    <Pie
+                      data={scoreBucketData}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={60}
+                      outerRadius={95}
+                      paddingAngle={4}
+                    >
+                      {scoreBucketData.map((entry, index) => (
+                        <Cell
+                          key={index}
+                          fill={BRANCH_COLORS[index % BRANCH_COLORS.length]}
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        borderRadius: 12,
+                        border: "none",
+                        background: isDark ? "#0f172a" : "#fff",
+                        color: isDark ? "#e2e8f0" : "#2f4156",
+                        boxShadow: "0 10px 30px -12px rgba(47,65,86,0.35)",
+                      }}
+                    />
+                    <Legend wrapperStyle={{ color: chartText, fontSize: 13 }} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </Card>
+            )}
+          </div>
         )}
-
-
 
         {/* FILTER PANEL */}
 
-        <div className="bg-white p-6 rounded-xl shadow mb-10">
-
-          <h2 className="text-lg font-semibold mb-6">
+        <Card className="mb-10 p-6">
+          <h2 className="mb-5 flex items-center gap-2 text-lg font-semibold">
+            <FaFilter className="text-teal dark:text-sky" />
             Recruiter Constraints
           </h2>
 
-          {/* ROW 1 */}
-
-          <div className="grid md:grid-cols-5 gap-4 mb-4">
-
-            <input
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <Input
               placeholder="Search student..."
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, search: e.target.value })
+              value={filters.search}
+              onChange={(event) =>
+                setFilters({ ...filters, search: event.target.value })
               }
             />
 
-            <select
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, branch: e.target.value })
+            <Select
+              value={filters.branch}
+              onChange={(event) =>
+                setFilters({ ...filters, branch: event.target.value })
               }
             >
               <option value="">All Branches</option>
@@ -397,214 +369,126 @@ const StaffDashboard = () => {
               <option value="CSE">CSE</option>
               <option value="ECE">ECE</option>
               <option value="EEE">EEE</option>
+            </Select>
 
-            </select>
-
-            <input
+            <Input
               type="number"
               placeholder="Min CGPA"
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, minCgpa: e.target.value })
+              value={filters.minCgpa}
+              onChange={(event) =>
+                setFilters({ ...filters, minCgpa: event.target.value })
               }
             />
 
-            {/*<input
-              type="number"
-              placeholder="Min Score"
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, minScore: e.target.value })
-              }
-            />*/}
-
-            {/* <input
-              placeholder="Required Skill"
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, skill: e.target.value })
-              }
-            />*/}
-
-          </div>
-
-
-          {/* ROW 2 */}
-
-          <div className="grid md:grid-cols-4 gap-4">
-
-            <input
-              type="number"
-              placeholder="Min Easy Solved"
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, minEasy: e.target.value })
-              }
-            />
-
-            <input
-              type="number"
-              placeholder="Min Medium Solved"
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, minMedium: e.target.value })
-              }
-            />
-
-            <input
-              type="number"
-              placeholder="Min Hard Solved"
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, minHard: e.target.value })
-              }
-            />
-
-            <input
+            <Input
               type="number"
               placeholder="Max LeetCode Rank"
-              className="border p-2 rounded"
-              onChange={(e) =>
-                setFilters({ ...filters, maxRank: e.target.value })
+              value={filters.maxRank}
+              onChange={(event) =>
+                setFilters({ ...filters, maxRank: event.target.value })
               }
             />
 
+            <Input
+              type="number"
+              placeholder="Min Easy Solved"
+              value={filters.minEasy}
+              onChange={(event) =>
+                setFilters({ ...filters, minEasy: event.target.value })
+              }
+            />
+
+            <Input
+              type="number"
+              placeholder="Min Medium Solved"
+              value={filters.minMedium}
+              onChange={(event) =>
+                setFilters({ ...filters, minMedium: event.target.value })
+              }
+            />
+
+            <Input
+              type="number"
+              placeholder="Min Hard Solved"
+              value={filters.minHard}
+              onChange={(event) =>
+                setFilters({ ...filters, minHard: event.target.value })
+              }
+            />
           </div>
 
-          <div className="flex gap-4 mt-4 flex-wrap">
-
-            <button
-              onClick={fetchOverview}
-              className="bg-slate-900 text-white px-4 py-2 rounded"
-            >
+          <div className="mt-5 flex flex-wrap gap-3">
+            <Button onClick={() => fetchOverview()} loading={filtering}>
+              <FaFilter />
               Apply Filters
-            </button>
+            </Button>
 
-            {/*<button
-              onClick={() => exportData("csv")}
-              className="bg-blue-600 text-white px-4 py-2 rounded"
-            >
-              Export CSV
-            </button>
-
-            <button
-              onClick={() => exportData("pdf")}
-              className="bg-green-600 text-white px-4 py-2 rounded"
-            >
-              Export PDF
-            </button>*/}
-
-            <button
-              onClick={downloadPDF}
-              className="bg-red-600 text-white px-4 py-2 rounded"
-            >
-              Download Report
-            </button>
-
+            <Button variant="secondary" onClick={resetFilters}>
+              <FaRedo />
+              Reset
+            </Button>
           </div>
-
-        </div>
-
-
+        </Card>
 
         {/* STUDENT OVERVIEW */}
 
-        <div className="bg-white rounded-xl shadow">
+        <Card className="overflow-hidden">
+          <div className="flex items-center justify-between border-b border-sky/60 px-6 py-4 dark:border-slate-800">
+            <h2 className="font-semibold">Filtered Student Overview</h2>
 
-          <div className="p-6 border-b">
-
-            <h2 className="font-semibold">
-              Filtered Student Overview
-            </h2>
-
+            <span className="text-sm text-slate-500 dark:text-slate-400">
+              {overview.length} student{overview.length === 1 ? "" : "s"}
+            </span>
           </div>
 
           {overview.length === 0 ? (
-
-            <div className="p-6 text-slate-500">
-              No students match the filters.
-            </div>
-
+            <EmptyState
+              icon={<FaUsers />}
+              title="No students match the filters"
+              message="Try widening your constraints or resetting the filters."
+              action={
+                <Button variant="secondary" size="sm" onClick={resetFilters}>
+                  <FaRedo />
+                  Reset filters
+                </Button>
+              }
+            />
           ) : (
-
-            overview.map((s) => (
-
+            overview.map((student, index) => (
               <motion.div
-                key={s.studentId}
-                whileHover={{ backgroundColor: "#f8fafc" }}
-                className="p-6 border-b flex justify-between"
+                key={`${student.rollNo || student.name}-${index}`}
+                whileHover={{ backgroundColor: isDark ? "#0f172a" : "#f8fafc" }}
+                className="flex flex-wrap items-center justify-between gap-4 border-b border-sky/40 px-6 py-5 last:border-0 dark:border-slate-800/60"
               >
-
-                <div>
-
-                  <p className="font-semibold">
-                    {s.name}
-                  </p>
-
-                  <p className="text-sm text-slate-600">
-                    {s.branch} • CGPA {s.cgpa}
-                  </p>
-
-                  <p className="text-sm text-slate-500">
-                    Total Matches: {s.totalMatches}
-                  </p>
-
-                </div>
-
-                <div className="flex items-center">
-
-                  <span className="bg-green-100 text-green-700 px-3 py-1 rounded font-semibold">
-
-                    Best: {s.bestScore.toFixed(1)}%
-
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky/50 text-sm font-bold text-navy dark:bg-slate-800 dark:text-sky">
+                    {(student.name || "?").charAt(0).toUpperCase()}
                   </span>
 
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{student.name}</p>
+                    <p className="truncate text-sm text-slate-500 dark:text-slate-400">
+                      {student.branch} • CGPA {student.cgpa}
+                    </p>
+                  </div>
                 </div>
 
+                <div className="flex items-center gap-2">
+                  <Badge tone="neutral">
+                    {student.totalMatches} matches
+                  </Badge>
+
+                  <Badge tone="success">
+                    Best {Number(student.bestScore || 0).toFixed(1)}%
+                  </Badge>
+                </div>
               </motion.div>
-
             ))
-
           )}
-
-        </div>
-
+        </Card>
       </div>
-
     </DashboardLayout>
-
   );
-
 };
-
-
-
-const StatCard = ({ icon, title, value, color }) => (
-
-  <motion.div
-    variants={item}
-    whileHover={{ y: -5 }}
-    className="bg-white p-6 rounded-xl shadow flex items-center gap-4"
-  >
-
-    <div className={`${color} text-white p-3 rounded-lg text-xl`}>
-      {icon}
-    </div>
-
-    <div>
-
-      <p className="text-sm text-slate-500">
-        {title}
-      </p>
-
-      <p className="text-xl font-bold">
-        {value}
-      </p>
-
-    </div>
-
-  </motion.div>
-
-);
 
 export default StaffDashboard;

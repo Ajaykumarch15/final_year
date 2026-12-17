@@ -3,6 +3,7 @@ const StudentProfile = require("../models/StudentProfile");
 const Job = require("../models/Job");
 const { Parser } = require("json2csv");
 const PDFDocument = require("pdfkit");
+const axios = require("axios");
 const { sendJobMatchEmail } = require("../services/emailService");
 
 exports.buildOverviewData = async (query) => {
@@ -421,7 +422,7 @@ exports.exportFilteredStudents = async (req, res) => {
 
 exports.exportOverviewCSV = async (req, res) => {
     try {
-        const overview = await buildOverviewData(req.query);
+        const overview = await exports.buildOverviewData(req.query);
 
         const parser = new Parser();
         const csv = parser.parse(overview);

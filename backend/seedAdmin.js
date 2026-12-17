@@ -1,5 +1,6 @@
 require("dotenv").config();
 const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
 const User = require("./models/User");
 
 const connectDB = async () => {
@@ -17,7 +18,7 @@ const seedAdmin = async () => {
         const admin = await User.create({
             name: "Super Admin",
             email: "admin@college.com",
-            password: "admin123", // will be hashed automatically
+            password: await bcrypt.hash("admin123", 10),
             role: "admin",
         });
 

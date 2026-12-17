@@ -59,9 +59,9 @@ async function seedStudents(count = 500) {
         }
     }
 
-    console.log("🎯 500 Students Created Successfully");
+    console.log(`🎯 ${count} Students Created Successfully`);
 
     process.exit();
 }
 
-seedStudents(500);
+seedStudents(Number(process.argv[2]) || 500);

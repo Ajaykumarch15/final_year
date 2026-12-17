@@ -9,9 +9,34 @@ const scrapeJobs = require("../scrapers/jobScraper");
 const { sendJobMatchEmail } = require("../services/emailService");
 const { extractUsername, fetchLeetCodeProfile } =
   require("../services/leetcodeService");
+
+const TRANSIENT_ERROR_CODES = ["ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "ECONNREFUSED"];
+
+const isTransientDbError = (err) =>
+  err?.name === "MongoNetworkError" ||
+  err?.name === "MongoServerSelectionError" ||
+  TRANSIENT_ERROR_CODES.includes(err?.code);
+
+// Retry MongoDB operations that fail because of a dropped/transient connection.
+async function withRetry(fn, retries = 3, delayMs = 2000) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isTransientDbError(err) || attempt >= retries) throw err;
+
+      console.warn(
+        `⚠️ Transient DB error (${err.code || err.name}), retry ${attempt}/${retries}...`
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+    }
+  }
+}
+
 async function syncLeetCodeProfiles(students) {
 
   const tasks = students.map(async (student) => {
+    try {
 
     const url = student.codingProfiles?.leetcode?.url;
 
@@ -53,6 +78,9 @@ async function syncLeetCodeProfiles(students) {
 
     );
 
+    } catch (err) {
+      console.error(`⚠️ LeetCode sync failed for ${student._id}: ${err.message}`);
+    }
   });
 
   await Promise.all(tasks);
@@ -107,6 +135,7 @@ async function runPlacementPipeline() {
     const matchStart = Date.now();
 
     for (const student of students) {
+      try {
 
       const studentStart = Date.now();
 
@@ -131,22 +160,24 @@ async function runPlacementPipeline() {
 
       const matches = aiResponse.data.matches;
 
-      await Match.deleteMany({ student: student._id });
+      await withRetry(() => Match.deleteMany({ student: student._id }));
 
       for (let i = 0; i < matches.length; i++) {
 
         const m = matches[i];
         if (!m.jobId) continue;
 
-        await Match.create({
-          student: student._id,
-          job: m.jobId,
-          skillScore: m.skillScore,
-          cgpaScore: m.cgpaScore,
-          branchScore: m.branchScore,
-          finalScore: m.finalScore,
-          rank: m.rank || i + 1
-        });
+        await withRetry(() =>
+          Match.create({
+            student: student._id,
+            job: m.jobId,
+            skillScore: m.skillScore,
+            cgpaScore: m.cgpaScore,
+            branchScore: m.branchScore,
+            finalScore: m.finalScore,
+            rank: m.rank || i + 1
+          })
+        );
       }
 
       const studentTime = Date.now() - studentStart;
@@ -156,6 +187,10 @@ async function runPlacementPipeline() {
       );
 
       /* await sendJobMatchEmail(student.user.email, matches); */
+
+      } catch (err) {
+        console.error(`❌ Matching failed for student ${student._id}: ${err.message}`);
+      }
     }
 
     const matchTime = Date.now() - matchStart;
