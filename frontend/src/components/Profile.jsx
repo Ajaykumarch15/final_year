@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
+import API from "../services/api";
 
 function Profile() {
   const [profile, setProfile] = useState(null);
 
   useEffect(() => {
-    fetch("http://localhost:5000/api/profile/CS001") // sample rollNo
-      .then(res => res.json())
-      .then(data => setProfile(data));
+    API.get("/profile/CS001") // sample rollNo
+      .then(res => setProfile(res.data));
   }, []);
 
   if (!profile) return <p>Loading profile...</p>;

@@ -1,7 +1,17 @@
 import axios from "axios";
 
+// Backend origin comes from VITE_API_URL at build time (falls back to local dev server)
+const API_ORIGIN = (
+  import.meta.env.VITE_API_URL || "http://localhost:5000"
+).replace(/\/+$/, "");
+
+// Accept VITE_API_URL with or without the /api suffix
+export const API_BASE_URL = API_ORIGIN.endsWith("/api")
+  ? API_ORIGIN
+  : `${API_ORIGIN}/api`;
+
 const API = axios.create({
-  baseURL: "http://localhost:5000/api",
+  baseURL: API_BASE_URL,
 });
 
 // Attach token automatically
